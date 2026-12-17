@@ -1,35 +1,21 @@
 import { pool } from "../config/db.js";
+import { findCategoryIdByName } from "../utils/mapCategory.js";
+import { findTypeIdByName } from "../utils/mapTypeJob.js";
+import { insertAuditLog } from "../utils/insertLog.js";
 
 export async function InsertJob(req, res, next) {
   try {
-    // 1. ดึงข้อมูลจาก req.user (ที่ได้จาก verifyToken middleware)
-    const user_id = req.user?.user_id;
+    const userID = req.user?.user_id;
 
-    if (!user_id) {
+    if (!userID) {
       return res.status(401).json({
         message: "ไม่พบข้อมูลผู้ใช้ กรุณาเข้าสู่ระบบใหม่",
       });
     }
 
-    // 2. เช็กใน DB อีกทีเผื่อบัญชีถูกลบหรือถูกระงับไปแล้ว
-    const checkUser = await pool.query(
-      "SELECT user_id, user_status FROM users WHERE user_id = $1",
-      [user_id]
-    );
-
-    if (
-      checkUser.rows.length === 0 ||
-      checkUser.rows[0].user_status !== "active"
-    ) {
-      return res.status(401).json({
-        message: "บัญชีผู้ใช้ไม่ถูกต้องหรือถูกระงับ กรุณาเข้าสู่ระบบใหม่",
-      });
-    }
-
-    // 3. รับและตรวจความครบถ้วนของข้อมูลงาน
     const {
-      category,
-      type_job,
+      category_name,
+      type_job_name,
       job_name,
       job_detail,
       job_price,
@@ -37,8 +23,8 @@ export async function InsertJob(req, res, next) {
     } = req.body;
 
     const data = {
-      category,
-      type_job,
+      category_name,
+      type_job_name,
       job_name,
       job_detail,
       job_price,
@@ -55,42 +41,37 @@ export async function InsertJob(req, res, next) {
       });
     }
 
-    // 4. Map ชื่อหมวดหมู่ -> category_id
-    const get_category_sql = `
-      SELECT category_id
-      FROM category
-      WHERE category_name = $1
-    `;
-    const result_category = await pool.query(get_category_sql, [
-      String(category).trim(),
-    ]);
+    const parsedPrice = Number(job_price);
+    const parsedLimitDays = Number(job_limit_day);
 
-    if (result_category.rows.length === 0) {
+    if (
+      !Number.isFinite(parsedPrice) ||
+      parsedPrice < 0 ||
+      !Number.isInteger(parsedLimitDays) ||
+      parsedLimitDays <= 0
+    ) {
+      return res.status(400).json({
+        message: "กรุณาระบุราคาและจำนวนวันให้ถูกต้อง",
+      });
+    }
+
+    const category_id = await findCategoryIdByName(category_name);
+    if (!category_id) {
       return res.status(400).json({
         message: "ไม่พบหมวดหมู่งานที่เลือก",
       });
     }
 
-    // 5. Map ชื่อประเภทงาน -> type_job_id
-    const get_type_job_sql = `
-      SELECT type_job_id
-      FROM type_job
-      WHERE type_job_name = $1
-    `;
-    const result_type_job = await pool.query(get_type_job_sql, [
-      String(type_job).trim(),
-    ]);
-
-    if (result_type_job.rows.length === 0) {
+    const type_job_id = await findTypeIdByName(type_job_name);
+    if (!type_job_id) {
       return res.status(400).json({
         message: "ไม่พบประเภทงานที่เลือก",
       });
     }
 
-    const category_id = result_category.rows[0].category_id;
-    const type_job_id = result_type_job.rows[0].type_job_id;
+    const cleanJobName = String(job_name).trim();
+    const cleanJobDetail = String(job_detail).trim();
 
-    // 6. บันทึกข้อมูลงานลงตาราง job
     const sql = `
       INSERT INTO job (
         category_id,
@@ -99,7 +80,7 @@ export async function InsertJob(req, res, next) {
         job_name,
         job_detail,
         job_price,
-        job_limit_day
+        job_limit_days
       )
       VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *
@@ -108,12 +89,17 @@ export async function InsertJob(req, res, next) {
     const result = await pool.query(sql, [
       category_id,
       type_job_id,
-      user_id,
-      String(job_name).trim(),
-      String(job_detail).trim(),
-      Number(job_price),
-      Number(job_limit_day),
+      userID,
+      cleanJobName,
+      cleanJobDetail,
+      parsedPrice,
+      parsedLimitDays,
     ]);
+
+    await insertAuditLog({
+      userId: userID,
+      actionLog: `สร้างงานใหม่: ${cleanJobName} โดยผู้ใช้ ID: ${userID}`,
+    });
 
     return res.status(201).json({
       message: "เพิ่มงานสำเร็จ",

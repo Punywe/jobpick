@@ -1,6 +1,6 @@
 import { pool } from "../config/db.js";
 
-export async function insertCategory(req, res, next) {
+export async function InsertCategory(req, res, next) {
   try {
     const { category_name } = req.body;
 

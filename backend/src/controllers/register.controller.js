@@ -1,5 +1,6 @@
 import { pool } from "../config/db.js";
 import { Hashpass } from "../utils/password.js";
+import { insertAuditLog } from "../utils/insertLog.js";
 
 export async function checkUsername(req, res, next) {
   try {
@@ -49,15 +50,24 @@ export async function regisUser(req, res, next) {
     const { username, password, email, avatar_name, phone } = req.body;
 
     // 1. ตรวจสอบข้อมูลจำเป็น (Not Null ในตาราง users)
-    if (!username || !password || !email) {
+    if (
+      typeof username !== "string" ||
+      !username.trim() ||
+      typeof password !== "string" ||
+      !password ||
+      typeof email !== "string" ||
+      !email.trim()
+    ) {
       return res.status(400).json({
         message: "กรุณากรอก username, password และ email ให้ครบถ้วน",
       });
     }
 
+    const cleanUsername = username.trim();
+    const cleanEmail = email.trim();
     const hashpassword = await Hashpass(password);
 
-    // 2. แก้ VALUE เป็น VALUES และระบุคอลัมน์ใน RETURNING (ไม่เอา password)
+    // 2. เพิ่มข้อมูลผู้ใช้และคืนค่าแถวที่สร้าง (ไม่เอา password)
     const sql = `
       INSERT INTO users (username, password, email, avatar_name, phone)
       VALUES ($1, $2, $3, $4, $5)
@@ -65,17 +75,24 @@ export async function regisUser(req, res, next) {
     `;
 
     const result = await pool.query(sql, [
-      username.trim(),
+      cleanUsername,
       hashpassword,
-      email.trim(),
-      avatar_name || null,
-      phone || null,
+      cleanEmail,
+      typeof avatar_name === "string" && avatar_name.trim() ? avatar_name.trim() : null,
+      typeof phone === "string" && phone.trim() ? phone.trim() : null,
     ]);
+
+    const createdUser = result.rows[0];
+
+    await insertAuditLog({
+      userId: createdUser.user_id,
+      actionLog: `สมัครสมาชิกใหม่: ผู้ใช้ ID ${createdUser.user_id} (${createdUser.username})`,
+    });
 
     // 3. ส่งผลลัพธ์กลับไปพร้อมข้อมูลผู้ใช้ที่เพิ่งสร้าง (ไม่มี password)
     return res.status(201).json({
       message: "ลงทะเบียนสำเร็จ",
-      data: result.rows[0],
+      data: createdUser,
     });
   } catch (err) {
     // 4. ดักจับกรณี username หรือ email ซ้ำ (รหัส Error 23505 ของ PostgreSQL)

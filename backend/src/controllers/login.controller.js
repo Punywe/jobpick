@@ -1,13 +1,19 @@
 import jwt from "jsonwebtoken";
 import { pool } from "../config/db.js";
 import { Verifypass } from "../utils/password.js";
+import { insertAuditLog } from "../utils/insertLog.js";
 
 export async function Login(req, res, next) {
     try {
         const { username, password } = req.body;
 
         // 1. ตรวจว่ากรอกครบไหม
-        if (!username || !password) {
+        if (
+            typeof username !== "string" ||
+            !username.trim() ||
+            typeof password !== "string" ||
+            !password
+        ) {
             return res.status(400).json({
                 message: "กรุณากรอก username และ password ให้ครบถ้วน",
             });
@@ -48,6 +54,11 @@ export async function Login(req, res, next) {
             { expiresIn: process.env.JWT_EXPIRES_IN || "1d" }
         );
 
+        await insertAuditLog({
+            userId: user.user_id,
+            actionLog: `ผู้ใช้ ID: ${user.user_id} (${user.username}) เข้าสู่ระบบ`,
+        });
+        
         // 5. ส่งข้อมูลกลับโดยไม่แนบ password
         return res.status(200).json({
             message: "เข้าสู่ระบบสำเร็จ",
