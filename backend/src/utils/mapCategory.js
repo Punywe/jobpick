@@ -12,3 +12,18 @@ export async function findCategoryIdByName(categoryName) {
 
   return rows[0]?.category_id ?? null;
 }
+
+export async function findCategoryNameById(categoryID) {
+  const id = Number(categoryID);
+
+  if (!Number.isInteger(id) || id <= 0) {
+    return null;
+  }
+
+  const { rows } = await pool.query(
+    "SELECT category_name FROM category WHERE category_id = $1",
+    [id]
+  );
+
+  return rows[0]?.category_name ?? null;
+}

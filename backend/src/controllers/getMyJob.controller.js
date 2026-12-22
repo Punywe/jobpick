@@ -11,8 +11,16 @@ export async function GetMyJob(req, res, next) {
             });
         }
 
-    } catch (err) {
+        const sql = `
+            SELECT (category_id, type_job_id) 
+            FROM job
+            WHERE user_id = $1
+        `;
 
+        
+
+    } catch (err) {
+        next(err);
     }
 
 }
