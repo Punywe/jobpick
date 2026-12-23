@@ -13,7 +13,7 @@ export async function GetJob(req, res, next) {
     const sql = `
       SELECT *
       FROM job
-      ORDER BY created_at DESC, job_id DESC
+      ORDER BY job_create DESC, job_id DESC
       LIMIT $1
     `;
 

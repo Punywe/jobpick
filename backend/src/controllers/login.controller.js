@@ -73,6 +73,12 @@ export async function Login(req, res, next) {
             },
         });
     } catch (err) {
+
+        await insertAuditLog({
+            userId: user.user_id,
+            actionLog: `ผู้ใช้ ID: ${user.user_id} (${user.username}) เข้าสู่ระบบไม่สำเร็จ ${err.code || "ERR"}`,
+        })
+        
         next(err);
     }
 }

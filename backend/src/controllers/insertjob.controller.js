@@ -3,9 +3,21 @@ import { findCategoryIdByName } from "../utils/mapCategory.js";
 import { findTypeIdByName } from "../utils/mapTypeJob.js";
 import { insertAuditLog } from "../utils/insertLog.js";
 
-export async function InsertJob(req, res, next) {
+async function safeAuditLog(userId, actionLog) {
+  if (!userId) return;
   try {
-    const userID = req.user?.user_id;
+    await insertAuditLog({ userId, actionLog });
+  } catch {
+    // ไม่ให้การบันทึก log ล้มเหลวมาทับ response/error หลัก
+  }
+}
+
+export async function InsertJob(req, res, next) {
+  let userID = null;
+  let cleanJobName = "-";
+
+  try {
+    userID = req.user?.user_id ?? null;
 
     if (!userID) {
       return res.status(401).json({
@@ -22,6 +34,10 @@ export async function InsertJob(req, res, next) {
       job_limit_day,
     } = req.body;
 
+    if (typeof job_name === "string" && job_name.trim()) {
+      cleanJobName = job_name.trim();
+    }
+
     const data = {
       category_name,
       type_job_name,
@@ -36,6 +52,10 @@ export async function InsertJob(req, res, next) {
     );
 
     if (hasEmptyField) {
+      await safeAuditLog(
+        userID,
+        `สร้างงานไม่สำเร็จ (ข้อมูลไม่ครบ): ${cleanJobName} โดยผู้ใช้ ID: ${userID}`
+      );
       return res.status(400).json({
         message: "กรุณากรอกข้อมูลงานให้ครบถ้วน",
       });
@@ -45,11 +65,17 @@ export async function InsertJob(req, res, next) {
     const parsedLimitDays = Number(job_limit_day);
 
     if (
+      typeof job_price === "boolean" ||
+      typeof job_limit_day === "boolean" ||
       !Number.isFinite(parsedPrice) ||
       parsedPrice < 0 ||
       !Number.isInteger(parsedLimitDays) ||
       parsedLimitDays <= 0
     ) {
+      await safeAuditLog(
+        userID,
+        `สร้างงานไม่สำเร็จ (ราคา/จำนวนวันไม่ถูกต้อง): ${cleanJobName} โดยผู้ใช้ ID: ${userID}`
+      );
       return res.status(400).json({
         message: "กรุณาระบุราคาและจำนวนวันให้ถูกต้อง",
       });
@@ -57,6 +83,10 @@ export async function InsertJob(req, res, next) {
 
     const category_id = await findCategoryIdByName(category_name);
     if (!category_id) {
+      await safeAuditLog(
+        userID,
+        `สร้างงานไม่สำเร็จ (ไม่พบหมวดหมู่ ${category_name}): ${cleanJobName} โดยผู้ใช้ ID: ${userID}`
+      );
       return res.status(400).json({
         message: "ไม่พบหมวดหมู่งานที่เลือก",
       });
@@ -64,12 +94,15 @@ export async function InsertJob(req, res, next) {
 
     const type_job_id = await findTypeIdByName(type_job_name);
     if (!type_job_id) {
+      await safeAuditLog(
+        userID,
+        `สร้างงานไม่สำเร็จ (ไม่พบประเภทงาน ${type_job_name}): ${cleanJobName} โดยผู้ใช้ ID: ${userID}`
+      );
       return res.status(400).json({
         message: "ไม่พบประเภทงานที่เลือก",
       });
     }
 
-    const cleanJobName = String(job_name).trim();
     const cleanJobDetail = String(job_detail).trim();
 
     const sql = `
@@ -96,16 +129,20 @@ export async function InsertJob(req, res, next) {
       parsedLimitDays,
     ]);
 
-    await insertAuditLog({
-      userId: userID,
-      actionLog: `สร้างงานใหม่: ${cleanJobName} โดยผู้ใช้ ID: ${userID}`,
-    });
+    await safeAuditLog(
+      userID,
+      `สร้างงานใหม่: ${cleanJobName} โดยผู้ใช้ ID: ${userID}`
+    );
 
     return res.status(201).json({
       message: "เพิ่มงานสำเร็จ",
       data: result.rows[0],
     });
   } catch (err) {
+    await safeAuditLog(
+      userID,
+      `สร้างงานไม่สำเร็จ (ระบบขัดข้อง ${err.code || "ERR"}): ${cleanJobName} โดยผู้ใช้ ID: ${userID}`
+    );
     next(err);
   }
 }
